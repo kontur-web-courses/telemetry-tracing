@@ -1,6 +1,7 @@
-using System.Diagnostics;
 using OpenTelemetry;
 using OpenTelemetry.Exporter;
+using OpenTelemetry.Logs;
+using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 
@@ -8,6 +9,8 @@ namespace tracing_test_service;
 
 public static class OpenTelemetryExtensions
 {
+    private static readonly Uri PipeOtlpEndpoint = new("https://fiit-backend-telemetry.duckdns.org:4317");
+
     public static OpenTelemetryBuilder AddOtelTracing(this OpenTelemetryBuilder openTelemetryBuilder) => openTelemetryBuilder
         .WithTracing(tracing =>
         {
@@ -20,6 +23,12 @@ public static class OpenTelemetryExtensions
                     otlp.Protocol = OtlpExportProtocol.HttpProtobuf;
                     otlp.ExportProcessorType = ExportProcessorType.Simple;
                 })
+                .AddOtlpExporter(pipeOtlp =>
+                {
+                    pipeOtlp.Endpoint = PipeOtlpEndpoint;
+                    pipeOtlp.Protocol = OtlpExportProtocol.Grpc;
+                    pipeOtlp.ExportProcessorType = ExportProcessorType.Simple;
+                })
                 .ConfigureResource(rb =>
                 {
                     var name = typeof(Program).Assembly.GetName();
@@ -31,5 +40,26 @@ public static class OpenTelemetryExtensions
                 })
                 .AddSource("tracing_test_service")
                 .AddHttpClientInstrumentation();
+        })
+        .WithMetrics(metrics =>
+        {
+            metrics
+                .AddMeter("tracing_test_service")
+                .AddOtlpExporter(m =>
+                {
+                    m.Endpoint = PipeOtlpEndpoint;
+                    m.Protocol = OtlpExportProtocol.Grpc;
+                    m.ExportProcessorType = ExportProcessorType.Simple;
+                });
+        })
+        .WithLogging(logs =>
+        {
+            logs
+                .AddOtlpExporter(l =>
+                {
+                    l.Endpoint = PipeOtlpEndpoint;
+                    l.Protocol = OtlpExportProtocol.Grpc;
+                    l.ExportProcessorType = ExportProcessorType.Simple;
+                });
         });
 }
