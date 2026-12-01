@@ -37,6 +37,13 @@ docker run --rm --name jaeger -p 5778:5778 -p 16686:16686 -p 4317:4317 -p 4318:4
 
 Теперь открой в браузере http://localhost:16686, открой приложение, выполни несколько запросов и нажми на кнопку `Search`. Посмотри, как выглядят трассировки в UI, поизучай данные, теги. Найди `CorrelationId` или `TraceId`.
 
+Приложение отправляет данные по OTLP на адрес `OTEL_EXPORTER_OTLP_ENDPOINT`. Для локального Jaeger 2 по умолчанию используется `http://localhost:4317` (gRPC); если переменная задана, OpenTelemetry SDK применит её. В PowerShell адрес можно задать перед запуском:
+
+```powershell
+$env:OTEL_EXPORTER_OTLP_ENDPOINT = "http://localhost:4317"
+dotnet run --project tracing-test-service
+```
+
 ## 3. Кастомные спаны и теги
 В .NET главный способ использовать кастомные спаны и теги — `Activity`, создаваемый с помощью `ActivitySource`. Правило хорошего тона - использовать один инстанс `ActivitySource` на приложение (но иногда может понадобиться несколько таких, для этого приходится писать обёртки). Есть ещё `ITracingProvider`, но с ним всё сложнее. В обычном случае всё просто: создаём `ActivitySource` через `new ActivitySource("MySource")` (опционально можно указать версию), создаём `Activity` через `using (var activity = source.StartActivity())` (или `using var`), оборачиваем в этот блок нужный нам кусок кода, опционально добавляем теги через `activity?.SetTag("key", "value")` (обрати внимание - `activity` может быть `null`!), можно ещё выполнить `activity?.Stop()`... но не с OpenTelemetry SDK. Причина на скрине (подробнее [здесь](https://github.com/open-telemetry/opentelemetry-dotnet/tree/main/src/OpenTelemetry.Api#introduction-to-opentelemetry-net-tracing-api)).
 
@@ -44,14 +51,13 @@ docker run --rm --name jaeger -p 5778:5778 -p 16686:16686 -p 4317:4317 -p 4318:4
 
 По умолчанию OpenTelemetry SDK не регистрирует никаких `ActivitySource` и `ActivityListener`'ов, поэтому и получаем `null`. Чтобы это исправить, и нужно использовать `AddSource("name")` в конфигурации трассировки.
 
-Теперь попробуй добавить кастомный спан в трассировку. Для этого в обработчике запроса в `Program.cs` вытащи из параметров `ActivitySource` через `[FromServices] ActivitySource activitySource` и `SomeWorker` (`[FromServices] SomeWorker worker`).
-Вызови worker.SomeWork() в обработчике и оберни код обработчика в `using var activity = activitySource.StartActivity("HelloWorld");`. Добавь в обработчик теги через `activity.AddTag("имя тега", "значение тега")`.
+В примере это сделано в обработчике `/work`: `ActivitySource` и `SomeWorker` внедряются через параметры, код обёрнут в `using var activity = activitySource.StartActivity("HelloWorld")`, а к спану добавлены теги. У `Activity` может не быть слушателя, поэтому теги задаются через `activity?.SetTag(...)`.
 
-Запусти приложение, выполни запрос и посмотри (снова через кнопку поиска в Jaeger), что теперь в трассировке два спана.
+Запусти приложение и вызови `http://localhost:5122/work` (или HTTPS URL из `launchSettings.json`). В Jaeger найди трассу по сервису `tracing-test-service`: в ней будут серверный ASP.NET Core спан и дочерний `HelloWorld`.
 
 ## 3. Otel
 ### 3.1. Отправка в трубу
-Теперь давай отправим трассировки в общий сервис. Возьми код из предыдущих настроек, используй в нём `WithTracing()`. Попробуй отправить в трубу трассировки, а потом посмотреть в https://fiit-backend-telemetry.duckdns.org.
+Трассировки, метрики и логи настроены в `OpenTelemetryExtensions.cs` через `WithTracing()`, `WithMetrics()` и `WithLogging()`. По умолчанию данные уходят на локальный OTLP gRPC endpoint Jaeger. Чтобы отправить их в общий сервис, задай `OTEL_EXPORTER_OTLP_ENDPOINT` и остальные переменные подключения, которые выданы для учебной «трубы», затем запусти приложение и вызови `/work`. Секреты и индивидуальные адреса не хранятся в исходниках. Посмотреть данные можно на https://fiit-backend-telemetry.duckdns.org.
 
 ### 3.2. Интеграция разных видом телеметрии
-А теперь собери все три вида телеметрии вместе. Добавь нужные настройки, дополни обработчик запроса отправкой метрики и логированием, потом сделай несколько запросов и попробуй посмотреть логи. Поищи там traceId и попробуй по нему же найти трассировки.
+Маршрут `/work` увеличивает метрику `tracing_test_service.work.requests` и пишет структурированный лог с `TraceId`. Сделай несколько запросов, найди лог по `TraceId`, затем открой трассировку с тем же идентификатором. Метрики собираются из ASP.NET Core и из зарегистрированного `Meter`.
